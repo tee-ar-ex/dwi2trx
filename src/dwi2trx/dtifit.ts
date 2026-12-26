@@ -1,6 +1,6 @@
 /**
  * Tensor fit: DWI + bval/bvec → FA + V1 maps, entirely in the browser via the
- * locally-built niimath WASM (`--dtifit`).
+ * niimath WASM (`--dtifit`).
  *
  * Mirrors commandline/commandline.txt but runs in native space. The fit is
  * UNMASKED by default: the b0 is T2-weighted, so an intensity (otsu) mask wrongly
@@ -82,7 +82,7 @@ export async function cropFirstVolume(input: DwiInput): Promise<File> {
  * disable the trigger UI while a fit runs.
  *
  * `mask` (optional): a binary brain mask on the DWI's own grid, as
- * @brainchop/mindgrab returns it. When given, dtifit runs masked — a
+ * @brainchop/core returns it. When given, dtifit runs masked — a
  * background-free fit. Without it, the fit is unmasked (the b0 is T2-weighted,
  * so an intensity mask wrongly drops white matter; unmasked FA matches FSL).
  */
@@ -149,7 +149,7 @@ export async function fitTensor(
         // Already on the DWI grid (mindgrab reslices to the input space), so it
         // goes straight to dtifit. NO dilation: the FA is very noisy at the
         // scalp, so growing the mask outward pulls that noise into the fit — ask
-        // @brainchop/mindgrab for `borderMm` if a looser mask is ever wanted.
+        // @brainchop/core for `borderMm` if a looser mask is ever wanted.
         mod.FS_createDataFile('.', 'mask.nii.gz', await bytes(mask), true, true)
         dtifitArgs.splice(dtifitArgs.length - 2, 0, '-m', 'mask')
       }

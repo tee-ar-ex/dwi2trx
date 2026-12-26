@@ -15,10 +15,14 @@ export default defineConfig({
   build: {
     target: 'esnext',
   },
-  // Vite's dep prebundler trips on the dynamic-import WASM workers used by
-  // @niivue/niimath and @niivue/dcm2niix. Excluding them keeps the worker
-  // scripts as standalone modules so their runtime URLs resolve.
+  // Prebundling breaks the `new URL(..., import.meta.url)` workers and assets
+  // these packages load at run time.
   optimizeDeps: {
-    exclude: ['@niivue/dcm2niix', '@niivue/niimath'],
+    exclude: [
+      '@brainchop/core',
+      '@dipy/gpu-streamlines',
+      '@niivue/dcm2niix',
+      '@niivue/niimath',
+    ],
   },
 })

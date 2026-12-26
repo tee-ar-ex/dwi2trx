@@ -2,7 +2,7 @@
 // real Chrome: auto-loaded sample DWI -> Mask + fit -> Generate streamlines ->
 // Save TRX, then unzips the downloaded TRX and asserts it parses with > 0
 // streamlines. This is the one test that catches a Dawn/Tint shader regression
-// or a wiring break that `npm test` (pure validation + host math) structurally
+// or a wiring break that `npm test` (validation + niimath) structurally
 // cannot.
 //
 // Skip vs fail contract — local-only by design, so an environment that simply

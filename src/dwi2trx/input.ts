@@ -82,8 +82,9 @@ export async function resolveInput(
     return resolveTriple(files, 'nifti')
   }
   // DICOM path: pull in dcm2niix only now (keeps its worker/glue out of the
-  // initial payload). niftiOnly:false keeps the bval/bvec/json sidecars.
-  const { runDcm2niix } = await import('../niivue-ext/dcm2niix/index')
+  // initial payload). Not `convert`: it resolves on partial failure, which could
+  // silently load the wrong series.
+  const { runDcm2niix } = await import('@niivue/dcm2niix')
   const converted = await runDcm2niix(files, { niftiOnly: false, signal })
   if (converted.length === 0) {
     throw new Error('dcm2niix produced no output — not a valid DICOM set.')

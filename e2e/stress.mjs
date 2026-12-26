@@ -10,7 +10,7 @@
 // proves the real multi-batch tracking + windowed readback + preview + save path
 // and the preview success/failure branch the status reports. For full coverage,
 // also run a genuinely large DWI on a memory-constrained machine. The adaptive
-// salvage DECISION logic is unit-tested in tracking/backoff.test.ts.
+// salvage DECISION logic lives in @dipy/gpu-streamlines.
 //
 // Exit codes: 0 = passed, 1 = failed, 75 = skipped (no Chrome/GPU) — distinct so
 // release tooling can tell "not run" from "passed".
@@ -131,8 +131,8 @@ function writeReport(obs, status) {
       'Scope: ample-RAM machines will not force a true host OOM here; this proves the',
       'real multi-batch tracking + windowed readback + preview + save path and the',
       'preview success/failure reporting branch. Force a true OOM by running a large',
-      'DWI on a memory-constrained machine; salvage decision logic is unit-tested in',
-      '`src/dwi2trx/tracking/backoff.test.ts`.',
+      'DWI on a memory-constrained machine; salvage decision logic lives in',
+      '`@dipy/gpu-streamlines`.',
       '',
     ].join('\n'),
   )
