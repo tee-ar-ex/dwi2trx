@@ -6,7 +6,7 @@
  * Inspired by brain2print, but its own project.
  */
 
-import NiiVueGPU, { SHOW_RENDER, SLICE_TYPE } from '@niivue/niivue'
+import NiiVueGPU, { SHOW_RENDER, SLICE_TYPE } from '@niivue/niivue/webgpu'
 import { cropFirstVolume, fitTensor } from './dwi2trx/dtifit'
 import {
   countB0,
@@ -302,9 +302,8 @@ async function makeRenderViewer(canvas: HTMLCanvasElement): Promise<NiiVueGPU> {
     isDragDropEnabled: false,
     // Mid-dark gray gives ACTC nodes and the origin crosshair clear contrast.
     backgroundColor: [0.2, 0.2, 0.2, 1],
-    // Vector coordinates are normalized to a maximum radius of 1. NiiVue's
-    // anatomical defaults (width 1, gap 10) would engulf the graph origin.
-    crosshairWidth: 0.01,
+    crosshairWidth: 4, // pixels
+    // World units: vector coordinates are normalized to a maximum radius of 1.
     crosshairGap: 0.05,
   })
   try {
@@ -810,7 +809,7 @@ try {
     nv.showRender = SHOW_RENDER.AUTO
     // Live voxel readout in the footer (location + per-volume intensity).
     nv.addEventListener('locationChange', (loc) => {
-      locationEl.textContent = (loc as { string?: string })?.string ?? ''
+      locationEl.textContent = loc.detail.string
     })
   })()
   await nvReady
@@ -825,7 +824,7 @@ try {
 /** Run mindgrab on the b0 → a binary brain mask on the DWI's own grid. `seq` is
  *  the input identity this mask belongs to; we bail if a newer input arrives so
  *  a superseded mask doesn't waste GPU work. Throws if mindgrab can't run here
- *  (no shader-f16, buffers too small); the caller then fits unmasked. */
+ *  (e.g. buffers too small); the caller then fits unmasked. */
 async function makeBrainMask(
   input: NonNullable<typeof state.input>,
   seq: number,
@@ -833,17 +832,13 @@ async function makeBrainMask(
   setStatus('Brain extraction (mindgrab)…')
   const b0 = await cropFirstVolume(input)
   if (seq !== loadSeq) return
-  const { segment } = await import('@brainchop/mindgrab')
-  // `worker: true` keeps the page responsive and is the only real cancellation.
-  // `backend: 'webgpu'` because only that module is staged (see AGENTS.md);
-  // `auto` could otherwise reach for a WebGL2 file this app doesn't ship.
+  const { segment, disposeWorker } = await import('@brainchop/core/mindgrab')
   const { mask } = await segment(await b0.arrayBuffer(), {
     model: 'mindgrab',
     mask: true,
     worker: true,
     backend: 'webgpu',
-    assetPath: `${import.meta.env.BASE_URL}brainchop/`,
-  })
+  }).finally(disposeWorker) // free its pooled GPU memory before tracking
   if (seq !== loadSeq || !mask) return
   return new File([mask], 'mask.nii.gz')
 }
@@ -947,17 +942,16 @@ async function runTrack(): Promise<void> {
   setStatus('Generating streamlines (WebGPU)…')
   let device: GPUDevice | null = null
   try {
-    const [
-      { getTrackingDevice, trackStreamlines, DEFAULT_PARAMS, isOomError },
-      inputsMod,
-      { loadSphere },
-      { writeTrx },
-    ] = await Promise.all([
-      import('./dwi2trx/tracking/tracker'),
-      import('./dwi2trx/tracking/inputs'),
-      import('./dwi2trx/tracking/sphere'),
-      import('./dwi2trx/tracking/trx'),
-    ])
+    const {
+      assembleTrackingInputs,
+      DEFAULT_PARAMS,
+      getTrackingDevice,
+      isOomError,
+      loadSphere,
+      seedsFromMask,
+      trackStreamlines,
+      writeTrx,
+    } = await import('@dipy/gpu-streamlines')
     device = await getTrackingDevice() // throws a specific reason if unsupported
     const [sphere, bvalText, bvecText] = await Promise.all([
       loadSphere(),
@@ -968,7 +962,7 @@ async function runTrack(): Promise<void> {
       inputs: tInputs,
       voxelToRasmm,
       dims3,
-    } = await inputsMod.assembleTrackingInputs(
+    } = await assembleTrackingInputs(
       input.nifti,
       maps.fa,
       bvalText,
@@ -984,7 +978,7 @@ async function runTrack(): Promise<void> {
     const MAX_SEEDS = 100000
     const seedFa = num(seedFaIn, 0.25, 0, 1)
     const density = Math.round(num(seedDensityIn, 1, 1, 4)) // whole seeds per axis
-    const seeds = inputsMod.seedsFromMask(
+    const seeds = seedsFromMask(
       tInputs.metricMap,
       tInputs.dims,
       seedFa,
@@ -1037,7 +1031,10 @@ async function runTrack(): Promise<void> {
     const totalPts = lines.reduce((s, l) => s + l.length / 3, 0)
     const meanLen = (totalPts / lines.length).toFixed(1)
     const count = lines.length.toLocaleString()
-    state.tracts = new File([writeTrx(lines, voxelToRasmm, dims3)], trxName)
+    state.tracts = new File(
+      [writeTrx(lines, voxelToRasmm, dims3) as Uint8Array<ArrayBuffer>],
+      trxName,
+    )
     // Free the voxel-space lines now that the TRX is serialized — the 3D preview
     // below allocates a large cylinder mesh, and there is no need to hold both.
     lines.length = 0
@@ -1112,6 +1109,17 @@ function navSync(): void {
   )
 }
 
+/** `loadVolumes` alone keeps the old volumes until the new ones are ready: twice
+ *  the memory, and a failed load would leave the previous dataset on screen. */
+async function replaceVolumes(
+  volumes: Parameters<NiiVueGPU['loadVolumes']>[0],
+): Promise<void> {
+  shownView = null // so a failed load is retried on the next visit
+  locationEl.textContent = ''
+  await nv.removeAllVolumes()
+  await nv.loadVolumes(volumes)
+}
+
 async function doSyncView(): Promise<void> {
   // A drop can land while WebGPU is still initializing (the handlers are live
   // first). Wait for the attach + sliceType/showRender config before touching the
@@ -1135,7 +1143,7 @@ async function doSyncView(): Promise<void> {
   } else if (state.input) {
     if (shownView === 'input') return
     await clearTractScene()
-    await nv.loadVolumes([
+    await replaceVolumes([
       { url: state.input.nifti, name: state.input.nifti.name },
     ])
     if (seq !== loadSeq) return
@@ -1157,7 +1165,7 @@ async function clearTractScene(): Promise<void> {
  */
 async function showTracts(trx: File): Promise<void> {
   if (state.maps) {
-    await nv.loadVolumes([
+    await replaceVolumes([
       { url: state.maps.fa, name: 'FA.nii.gz', opacity: 1 },
     ])
   }
@@ -1196,7 +1204,7 @@ async function applyFiberColor(): Promise<void> {
  * colour rather than a grayscale 4D scalar.
  */
 async function showMaps(maps: TensorMaps): Promise<void> {
-  await nv.loadVolumes([
+  await replaceVolumes([
     { url: maps.fa, name: 'FA.nii.gz', opacity: 1 },
     { url: maps.v1, name: 'V1.nii.gz', opacity: 1 },
   ])

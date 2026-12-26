@@ -55,9 +55,7 @@ export interface GenScheme {
 export type GenMethod = 'simultaneous' | 'incremental'
 
 export type OptimizationStopReason =
-  | 'converged'
-  | 'max_iterations'
-  | 'zero_objective'
+  'converged' | 'max_iterations' | 'zero_objective'
 
 export interface OptimizationDiagnostics {
   method: GenMethod

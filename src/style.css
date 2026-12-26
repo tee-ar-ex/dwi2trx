@@ -129,7 +129,8 @@ button:disabled {
   cursor: default;
 }
 
-label {
+label,
+.tabpanel > span {
   font-size: 0.85rem;
 }
 
